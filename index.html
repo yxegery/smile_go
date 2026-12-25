@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3f6f5e">
+  <meta name="description" content="Smile Go 围棋记谱 - 支持 SGF 读写、棋谱搜索与本地 KataGo 分析">
+  <title>Smile Go · 围棋记谱</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Smile Go">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="" width="32" height="32">
+        <h1>Smile Go <span>围棋记谱</span></h1>
+      </div>
+      <div class="header-actions">
+        <select id="new-size" class="select" aria-label="新棋谱路数">
+          <option value="19" selected>19 路</option>
+          <option value="17">17 路</option>
+          <option value="15">15 路</option>
+          <option value="13">13 路</option>
+          <option value="11">11 路</option>
+          <option value="9">9 路</option>
+        </select>
+        <button id="new-btn" class="btn" type="button">新建</button>
+        <label class="btn btn-primary">
+          导入 SGF
+          <input id="file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" hidden>
+        </label>
+        <button id="export-btn" class="btn" type="button">导出 SGF</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="board-area" aria-label="棋盘">
+        <canvas id="board" class="board-canvas" aria-label="围棋棋盘，点击交叉点落子"></canvas>
+        <div class="board-controls">
+          <div class="control-group" role="group" aria-label="打谱导航">
+            <button id="nav-first" class="btn btn-icon" type="button" title="回到开始 (Home)" aria-label="回到开始">⏮</button>
+            <button id="nav-prev" class="btn btn-icon" type="button" title="上一手 (←)" aria-label="上一手">◀</button>
+            <button id="nav-next" class="btn btn-icon" type="button" title="下一手 (→)" aria-label="下一手">▶</button>
+            <button id="nav-last" class="btn btn-icon" type="button" title="跳到末尾 (End)" aria-label="跳到末尾">⏭</button>
+          </div>
+          <div class="control-group" role="group" aria-label="记谱操作">
+            <button id="pass-btn" class="btn" type="button">停一手</button>
+            <button id="delete-btn" class="btn" type="button">删除此手</button>
+            <label class="toggle">
+              <input id="show-numbers" type="checkbox">
+              <span>显示手数</span>
+            </label>
+            <label class="toggle">
+              <input id="show-candidates" type="checkbox" checked>
+              <span>显示 AI 选点</span>
+            </label>
+            <label class="toggle">
+              <input id="show-coordinates" type="checkbox">
+              <span>显示坐标</span>
+            </label>
+            <button id="setup-btn" class="btn" type="button" aria-pressed="false">编辑摆子</button>
+            <button id="jump-back-btn" class="btn" type="button" hidden>返回上一棋谱</button>
+          </div>
+        </div>
+        <div id="setup-toolbar" class="setup-toolbar" hidden>
+          <div class="control-group" role="group" aria-label="摆子工具">
+            <button class="btn btn-small setup-tool" type="button" data-color="1" aria-pressed="true">● 黑子</button>
+            <button class="btn btn-small setup-tool" type="button" data-color="2" aria-pressed="false">○ 白子</button>
+            <button class="btn btn-small setup-tool" type="button" data-color="0" aria-pressed="false">橡皮</button>
+          </div>
+          <div class="control-group">
+            <label class="setup-turn-label" for="setup-turn">先手</label>
+            <select id="setup-turn" class="select select-small">
+              <option value="1">黑方</option>
+              <option value="2">白方</option>
+            </select>
+          </div>
+          <button id="setup-clear" class="btn btn-small" type="button">清空摆子</button>
+          <span class="setup-hint">点击交叉点摆放或移除棋子，作用于棋谱起点</span>
+        </div>
+        <p class="board-status">
+          <span id="move-info" class="move-info"></span>
+          <span id="move-message" class="move-message"></span>
+        </p>
+      </section>
+
+      <aside class="side-panel" aria-label="棋谱与节点信息">
+        <section class="panel" id="node-panel">
+          <h2>当前节点</h2>
+          <dl class="info-list">
+            <dt>手数</dt><dd id="node-move">第 0 手</dd>
+            <dt>落子</dt><dd id="node-detail">根节点</dd>
+            <dt>轮到</dt><dd id="node-turn">黑方</dd>
+          </dl>
+          <div id="variation-panel" class="variation-panel" hidden>
+            <div id="variation-title" class="variation-title">变化列表</div>
+            <ul id="variation-list" class="variation-list"></ul>
+          </div>
+          <label class="field-label" for="comment-input">节点备注（自动保存）</label>
+          <textarea id="comment-input" class="comment-input" rows="5" placeholder="记录这一手的想法、变化或教学说明，导出时会写入 SGF 的 C[] 属性"></textarea>
+          <div class="comment-links">
+            <div class="comment-links-head">
+              <span class="field-label">备注跳转</span>
+              <button id="link-add-toggle" class="btn btn-small" type="button" aria-expanded="false" aria-controls="link-editor">插入跳转</button>
+            </div>
+            <div id="link-editor" class="link-editor" hidden>
+              <label class="link-field" for="link-target">
+                <span>目标棋谱（本地棋谱库）</span>
+                <select id="link-target" class="select select-small"></select>
+              </label>
+              <div class="link-field-row">
+                <label class="link-field" for="link-landing">
+                  <span>落点手数（0 为起点）</span>
+                  <input id="link-landing" class="link-input" type="number" min="0" step="1" value="0" inputmode="numeric">
+                </label>
+                <label class="link-field" for="link-label">
+                  <span>显示文字（可留空）</span>
+                  <input id="link-label" class="link-input" type="text" placeholder="默认用棋谱名" maxlength="40">
+                </label>
+              </div>
+              <div class="link-editor-actions">
+                <button id="link-insert-btn" class="btn btn-small btn-primary" type="button">插入到当前节点</button>
+                <button id="link-cancel-btn" class="btn btn-small" type="button">取消</button>
+              </div>
+            </div>
+            <ul id="comment-links" class="comment-links-list"></ul>
+          </div>
+        </section>
+
+        <section class="panel" id="analysis-panel">
+          <h2>AI 分析 <span id="analysis-engine" class="analysis-engine">KataGo</span></h2>
+          <p id="analysis-status" class="status">正在检查本地桥接服务…</p>
+          <div class="analysis-options">
+            <label class="analysis-field" for="analysis-visits">
+              <span>计算量</span>
+              <select id="analysis-visits" class="select select-small">
+                <option value="50">50 次</option>
+                <option value="100" selected>100 次</option>
+                <option value="200">200 次</option>
+                <option value="500">500 次</option>
+                <option value="1000">1000 次</option>
+              </select>
+            </label>
+            <label class="analysis-field" for="analysis-rules">
+              <span>规则</span>
+              <select id="analysis-rules" class="select select-small">
+                <option value="chinese" selected>中国规则</option>
+                <option value="japanese">日本规则</option>
+                <option value="korean">韩国规则</option>
+                <option value="tromp-taylor">Tromp-Taylor</option>
+              </select>
+            </label>
+            <label class="analysis-field" for="analysis-komi">
+              <span>贴目</span>
+              <input id="analysis-komi" class="link-input analysis-komi" type="number" step="0.5" value="7.5" inputmode="decimal">
+            </label>
+          </div>
+          <div class="panel-actions">
+            <button id="analysis-current-btn" class="btn btn-small btn-primary" type="button">分析当前局面</button>
+            <button id="analysis-game-btn" class="btn btn-small" type="button">分析整谱</button>
+            <button id="analysis-refresh-btn" class="btn btn-small" type="button">检测连接</button>
+          </div>
+          <p class="analysis-hint">本地 AI 仅 PC 端可用；分析后会在盘面标出推荐选点，可在棋盘下方隐藏选点或开启坐标（与 KataGo 坐标一致）。整谱分析按主变化逐手计算，手数较多时可降低计算量。</p>
+
+          <div id="analysis-current" class="analysis-result" hidden>
+            <div id="winrate-bar" class="winrate-bar" role="img" aria-label="黑白胜率">
+              <div id="winrate-black" class="winrate-black"></div>
+              <div id="winrate-white" class="winrate-white"></div>
+              <span id="winrate-black-label" class="winrate-label winrate-label-black"></span>
+              <span id="winrate-white-label" class="winrate-label winrate-label-white"></span>
+            </div>
+            <p id="analysis-summary" class="analysis-summary"></p>
+            <h3 class="analysis-subtitle">推荐着法（当前方视角，点击可落子）</h3>
+            <ol id="analysis-moves" class="analysis-moves"></ol>
+          </div>
+
+          <div id="analysis-game" class="analysis-result" hidden>
+            <p id="analysis-game-summary" class="analysis-summary"></p>
+            <div class="analysis-table-wrap">
+              <table class="analysis-table">
+                <thead>
+                  <tr>
+                    <th>手</th>
+                    <th>落子</th>
+                    <th>胜率</th>
+                    <th>损失</th>
+                    <th>推荐</th>
+                  </tr>
+                </thead>
+                <tbody id="analysis-game-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" id="info-panel">
+          <h2>棋谱信息</h2>
+          <p id="status" class="status">尚未导入棋谱</p>
+          <dl id="game-info" class="info-list"></dl>
+        </section>
+
+        <section class="panel" id="library-panel">
+          <h2>棋谱库</h2>
+          <p id="library-status" class="status">本地棋谱库尚未加载</p>
+          <div class="library-default-row">
+            <label class="field-label" for="library-default-pack">默认地址</label>
+            <select id="library-default-pack" class="select select-small" disabled>
+              <option value="">首次保存时设置</option>
+            </select>
+          </div>
+          <div class="panel-actions">
+            <button id="library-save-btn" class="btn btn-small" type="button">保存到棋谱库</button>
+            <label class="btn btn-small">
+              导入 SGF 到棋谱库
+              <input id="library-file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" multiple hidden>
+            </label>
+            <button id="library-new-pack-btn" class="btn btn-small" type="button">新建棋谱包</button>
+            <label class="btn btn-small">
+              打开棋谱包
+              <input id="library-pack-input" type="file" accept=".json,.smilego-pack.json,application/json" hidden>
+            </label>
+          </div>
+          <div id="library-pack-section" class="library-pack-section" hidden>
+            <div class="library-pack-head">
+              <span class="field-label">棋谱包</span>
+              <select id="library-filter" class="select select-small" aria-label="筛选棋谱包">
+                <option value="">全部棋谱</option>
+              </select>
+            </div>
+            <ul id="library-pack-list" class="pack-list"></ul>
+          </div>
+          <ul id="library-list" class="library-list"></ul>
+        </section>
+
+        <section class="panel" id="search-panel">
+          <h2>盘面搜索</h2>
+          <canvas id="search-board" class="search-canvas" aria-label="搜索条件棋盘，点击交叉点标记"></canvas>
+          <div class="search-toolbar">
+            <div class="control-group" role="group" aria-label="搜索标记工具">
+              <button class="btn btn-small search-tool" type="button" data-color="1" aria-pressed="true">● 黑子</button>
+              <button class="btn btn-small search-tool" type="button" data-color="2" aria-pressed="false">○ 白子</button>
+              <button class="btn btn-small search-tool" type="button" data-color="0" aria-pressed="false">× 空点</button>
+              <button class="btn btn-small search-tool" type="button" data-action="erase" aria-pressed="false">橡皮</button>
+            </div>
+          </div>
+          <div class="search-options">
+            <label class="search-label" for="search-mode">匹配方式</label>
+            <select id="search-mode" class="select select-small">
+              <option value="full">完整盘面（未标记点视为空）</option>
+              <option value="local" selected>局部棋形 · 原位置</option>
+              <option value="slide">局部棋形 · 任意位置</option>
+            </select>
+          </div>
+          <div class="search-options">
+            <label class="search-label" for="search-size">条件盘</label>
+            <select id="search-size" class="select select-small">
+              <option value="19" selected>19 路</option>
+              <option value="17">17 路</option>
+              <option value="15">15 路</option>
+              <option value="13">13 路</option>
+              <option value="11">11 路</option>
+              <option value="9">9 路</option>
+            </select>
+          </div>
+          <div class="panel-actions">
+            <button id="search-use-current" class="btn btn-small" type="button">取当前盘面</button>
+            <button id="search-clear-btn" class="btn btn-small" type="button">清空条件</button>
+            <button id="search-run-btn" class="btn btn-small btn-primary" type="button">搜索棋谱库</button>
+          </div>
+          <p id="search-status" class="status"></p>
+          <ul id="search-results" class="search-results"></ul>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <dialog id="save-dialog" class="dialog">
+    <form id="save-form" class="dialog-form">
+      <h3 id="save-dialog-title">保存到棋谱库</h3>
+      <div class="dialog-field">
+        <label class="field-label" for="save-name-input">棋谱名称</label>
+        <input id="save-name-input" class="text-input" type="text" maxlength="80" autocomplete="off">
+      </div>
+      <div class="dialog-field">
+        <label class="field-label" for="save-pack-select">保存地址（棋谱包）</label>
+        <select id="save-pack-select" class="select"></select>
+      </div>
+      <div class="dialog-field" id="save-new-pack-field" hidden>
+        <label class="field-label" for="save-new-pack-input">新棋谱包名称</label>
+        <input id="save-new-pack-input" class="text-input" type="text" maxlength="60" autocomplete="off">
+      </div>
+      <p id="save-dialog-hint" class="dialog-hint">保存后将设为默认地址，以后保存只需填写棋谱名称。</p>
+      <div class="dialog-actions">
+        <button id="save-cancel-btn" class="btn" type="button">取消</button>
+        <button id="save-confirm-btn" class="btn btn-primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pack-dialog" class="dialog">
+    <form id="pack-form" class="dialog-form">
+      <h3 id="pack-dialog-title">新建棋谱包</h3>
+      <div class="dialog-field">
+        <label class="field-label" for="pack-name-input">棋谱包名称</label>
+        <input id="pack-name-input" class="text-input" type="text" maxlength="60" autocomplete="off">
+      </div>
+      <div class="dialog-field" id="pack-desc-field">
+        <label class="field-label" for="pack-desc-input">简介（可选）</label>
+        <input id="pack-desc-input" class="text-input" type="text" maxlength="120" autocomplete="off">
+      </div>
+      <p id="pack-dialog-hint" class="dialog-hint"></p>
+      <div class="dialog-actions">
+        <button id="pack-cancel-btn" class="btn" type="button">取消</button>
+        <button id="pack-confirm-btn" class="btn btn-primary" type="submit">创建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pack-import-dialog" class="dialog dialog-wide">
+    <form id="pack-import-form" class="dialog-form">
+      <h3>打开棋谱包</h3>
+      <p id="pack-import-summary" class="dialog-hint"></p>
+      <div class="dialog-field">
+        <label class="field-label" for="pack-import-name">保存为棋谱包名称</label>
+        <input id="pack-import-name" class="text-input" type="text" maxlength="60" autocomplete="off">
+      </div>
+      <p id="pack-import-desc" class="dialog-hint"></p>
+      <ul id="pack-import-games" class="pack-preview-list"></ul>
+      <p id="pack-import-status" class="dialog-hint error" hidden></p>
+      <div class="dialog-actions">
+        <button id="pack-import-cancel" class="btn" type="button">取消</button>
+        <button id="pack-import-confirm" class="btn btn-primary" type="submit">保存到本地棋谱库</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smile-go-v12';
+const CACHE_NAME = 'smile-go-v17';
 const APP_SHELL = [
   './',
   './index.html',

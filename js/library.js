@@ -1,4 +1,4 @@
-import { parseSgf, stringifyTree, getGameInfo, getMainLine } from './sgf.js';
+import { parseSgf, stringifyTree, getGameInfo, getMainLine, getPropValues } from './sgf.js';
 
 const DB_NAME = 'smile-go-library';
 const DB_VERSION = 2;
@@ -128,6 +128,31 @@ export function describeGame(text, fallbackName = '') {
   const trees = parseSgf(text);
   if (trees.length === 0) throw new Error('文件中没有棋谱');
   return describeTree(trees[0], fallbackName);
+}
+
+// 按棋谱树顺序提取所有节点的备注，path 与 GameModel.goPath 的子节点下标一致。
+export function extractSgfNotes(sgf) {
+  if (typeof sgf !== 'string' || sgf.trim() === '') return [];
+  const trees = parseSgf(sgf);
+  if (trees.length === 0) return [];
+  const notes = [];
+  const walk = (tree, prefixPath, movesBefore) => {
+    let path = prefixPath;
+    let moves = movesBefore;
+    for (let i = 0; i < tree.nodes.length; i++) {
+      if (i > 0) path = [...path, 0];
+      const node = tree.nodes[i];
+      const hasMove = node.props.has('B') || node.props.has('W');
+      if (hasMove) moves++;
+      const comment = getPropValues(node, 'C').join('\n').trim();
+      if (comment) notes.push({ path: [...path], moveNumber: moves, hasMove, comment });
+    }
+    tree.branches.forEach((branch, index) => {
+      walk(branch, [...path, index], moves);
+    });
+  };
+  walk(trees[0], [], 0);
+  return notes;
 }
 
 // ---------- 棋谱包与默认地址 ----------

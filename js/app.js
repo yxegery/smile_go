@@ -20,6 +20,7 @@ import {
   serializePack,
   parsePack,
   importPack,
+  extractSgfNotes,
 } from './library.js';
 import { libraryTarget, libraryTargetId } from './links.js';
 import {
@@ -40,7 +41,6 @@ import {
 
 const els = {
   board: document.getElementById('board'),
-  fileInput: document.getElementById('file-input'),
   exportBtn: document.getElementById('export-btn'),
   newBtn: document.getElementById('new-btn'),
   newSize: document.getElementById('new-size'),
@@ -56,8 +56,10 @@ const els = {
   variationList: document.getElementById('variation-list'),
   comment: document.getElementById('comment-input'),
   navFirst: document.getElementById('nav-first'),
+  navPrev10: document.getElementById('nav-prev-10'),
   navPrev: document.getElementById('nav-prev'),
   navNext: document.getElementById('nav-next'),
+  navNext10: document.getElementById('nav-next-10'),
   navLast: document.getElementById('nav-last'),
   passBtn: document.getElementById('pass-btn'),
   deleteBtn: document.getElementById('delete-btn'),
@@ -88,6 +90,8 @@ const els = {
   libraryPackSection: document.getElementById('library-pack-section'),
   libraryPackList: document.getElementById('library-pack-list'),
   libraryFilter: document.getElementById('library-filter'),
+  librarySearch: document.getElementById('library-search'),
+  librarySearchClear: document.getElementById('library-search-clear'),
   saveDialog: document.getElementById('save-dialog'),
   saveForm: document.getElementById('save-form'),
   saveDialogTitle: document.getElementById('save-dialog-title'),
@@ -172,6 +176,8 @@ let libraryGames = [];
 let libraryPacks = [];
 let defaultPackId = null;
 let libraryFilterPackId = '';
+let librarySearchQuery = '';
+const libraryNoteCache = new Map();
 let saveDialogMode = 'new';
 let saveDialogEditId = null;
 let packDialogContext = null;
@@ -339,8 +345,10 @@ function renderAll() {
   const atRoot = model.current === model.root;
   const hasNext = model.current.children.length > 0;
   els.navFirst.disabled = setupMode || atRoot;
+  els.navPrev10.disabled = setupMode || atRoot;
   els.navPrev.disabled = setupMode || atRoot;
   els.navNext.disabled = setupMode || !hasNext;
+  els.navNext10.disabled = setupMode || !hasNext;
   els.navLast.disabled = setupMode || !hasNext;
   els.deleteBtn.disabled = setupMode || atRoot;
   els.passBtn.disabled = setupMode;
@@ -449,12 +457,23 @@ function navigate(action) {
   }
 }
 
-function loadModelFromSgf(text, name, libraryId = null) {
+function stepBy(direction, count) {
+  let moved = null;
+  for (let i = 0; i < count; i++) {
+    const node = direction < 0 ? model.back() : model.forward();
+    if (!node) break;
+    moved = node;
+  }
+  return moved;
+}
+
+function loadModelFromSgf(text, name, libraryId = null, noteJump = null) {
   exitSetupMode();
   const loaded = GameModel.fromSgf(text);
   model = loaded;
   fileName = name || null;
   currentLibraryId = libraryId;
+  const jumpedNode = noteJump ? model.goPath(noteJump.path) : null;
   jumpHistory = [];
   noteBoardChanged();
   syncAnalysisOptionsFromSgf();
@@ -462,12 +481,12 @@ function loadModelFromSgf(text, name, libraryId = null) {
   renderAll();
   renderLibrary();
   const info = getGameInfo(nodeTreeToSgfTree(model.root));
-  setStatus(`已导入：${name || '剪贴板/文本'}（${info.size.width}×${info.size.height}，主变化 ${model.totalMoves()} 手）`);
+  if (jumpedNode) {
+    setStatus(`已打开：${name || '棋谱'}（${noteLocationLabel(noteJump)}）`);
+  } else {
+    setStatus(`已打开：${name || '剪贴板/文本'}（${info.size.width}×${info.size.height}，主变化 ${model.totalMoves()} 手）`);
+  }
   setMessage('');
-}
-
-function handleImport(text, name) {
-  loadModelFromSgf(text, name, null);
 }
 
 function handleNew() {
@@ -538,6 +557,124 @@ function packName(packId) {
 
 function packGameCount(packId) {
   return libraryGames.filter((game) => game.packId === packId).length;
+}
+
+function normalizeLibrarySearch(text) {
+  return String(text ?? '').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function noteLocationLabel(note) {
+  if (!note) return '备注';
+  if (note.hasMove) return `第 ${note.moveNumber} 手备注`;
+  if (note.path.length === 0) return '起点备注';
+  return note.moveNumber > 0 ? `第 ${note.moveNumber} 手后备注` : '节点备注';
+}
+
+function getLibraryNotes(game) {
+  const cacheKey = `${game.updatedAt ?? ''}:${typeof game.sgf === 'string' ? game.sgf.length : 0}`;
+  const cached = libraryNoteCache.get(game.id);
+  if (cached && cached.key === cacheKey) return cached.notes;
+  let notes = [];
+  try {
+    notes = extractSgfNotes(game.sgf).map((note) => ({
+      ...note,
+      normalized: normalizeLibrarySearch(note.comment),
+    }));
+  } catch {
+    notes = [];
+  }
+  libraryNoteCache.set(game.id, { key: cacheKey, notes });
+  return notes;
+}
+
+function buildNoteSnippet(comment, normalizedQuery, radius = 28) {
+  const clean = String(comment).replace(/\s+/g, ' ').trim();
+  const normalizedClean = normalizeLibrarySearch(clean);
+  const index = normalizedQuery ? normalizedClean.indexOf(normalizedQuery) : -1;
+  if (index < 0) {
+    return clean.length > radius * 2 ? `${clean.slice(0, radius * 2)}…` : clean;
+  }
+  const start = Math.max(0, index - radius);
+  const end = Math.min(clean.length, index + normalizedQuery.length + radius * 2);
+  return `${start > 0 ? '…' : ''}${clean.slice(start, end)}${end < clean.length ? '…' : ''}`;
+}
+
+function findLibraryNoteMatch(game, normalizedQuery) {
+  let first = null;
+  let count = 0;
+  for (const note of getLibraryNotes(game)) {
+    if (!note.normalized.includes(normalizedQuery)) continue;
+    count++;
+    if (!first) {
+      first = {
+        ...note,
+        snippet: buildNoteSnippet(note.comment, normalizedQuery),
+      };
+    }
+  }
+  if (!first) return null;
+  return { ...first, count };
+}
+
+function buildLibraryView() {
+  const normalizedQuery = normalizeLibrarySearch(librarySearchQuery);
+  const filtered = libraryFilterPackId
+    ? libraryGames.filter((game) => game.packId === libraryFilterPackId)
+    : libraryGames;
+  if (!normalizedQuery) {
+    return {
+      active: false,
+      query: '',
+      items: filtered.map((game) => ({ game, noteMatch: null })),
+      nameMatches: 0,
+      noteMatches: 0,
+    };
+  }
+  const items = [];
+  let nameMatches = 0;
+  let noteMatches = 0;
+  for (const game of filtered) {
+    const nameMatch = normalizeLibrarySearch(game.name).includes(normalizedQuery);
+    const noteMatch = findLibraryNoteMatch(game, normalizedQuery);
+    if (!nameMatch && !noteMatch) continue;
+    if (nameMatch) nameMatches++;
+    if (noteMatch) noteMatches++;
+    items.push({ game, noteMatch });
+  }
+  return {
+    active: true,
+    query: librarySearchQuery.trim(),
+    items,
+    nameMatches,
+    noteMatches,
+  };
+}
+
+function setLibraryDefaultStatus() {
+  setLibraryStatus(libraryGames.length > 0
+    ? `共 ${libraryGames.length} 份棋谱${libraryPacks.length > 0 ? ` · ${libraryPacks.length} 个棋谱包` : ''}`
+    : '棋谱库为空，可保存当前棋谱或导入 SGF');
+}
+
+function applyLibraryViewStatus(summary) {
+  if (!summary.active) {
+    setLibraryDefaultStatus();
+    return;
+  }
+  if (summary.items.length === 0) {
+    const scope = libraryFilterPackId ? '（当前只搜索所选棋谱包，可切换到“全部棋谱”）' : '';
+    setLibraryStatus(`未找到匹配「${summary.query}」的棋谱${scope}`);
+    return;
+  }
+  setLibraryStatus(`找到 ${summary.items.length} 份棋谱（名称命中 ${summary.nameMatches} · 备注命中 ${summary.noteMatches}）`);
+}
+
+function openLibraryGame(game, noteMatch = null) {
+  try {
+    loadModelFromSgf(game.sgf, game.name, game.id, noteMatch);
+  } catch (err) {
+    setLibraryStatus(`打开失败：${err.message}`, true);
+  }
 }
 
 function setDialogMessage(el, text, isError = false) {
@@ -683,14 +820,14 @@ function renderLibrary() {
     ? '更新到棋谱库'
     : '保存到棋谱库';
   renderLibraryPacks();
+  els.librarySearchClear.hidden = librarySearchQuery.length === 0;
   els.libraryList.replaceChildren();
-  const games = libraryFilterPackId
-    ? libraryGames.filter((game) => game.packId === libraryFilterPackId)
-    : libraryGames;
-  for (const game of games) {
+  const summary = buildLibraryView();
+  for (const { game, noteMatch } of summary.items) {
     const row = document.createElement('li');
     row.className = 'library-row';
     if (game.id === currentLibraryId) row.classList.add('is-current');
+    if (noteMatch) row.classList.add('has-note-match');
 
     const main = document.createElement('div');
     main.className = 'library-main';
@@ -702,6 +839,14 @@ function renderLibrary() {
     meta.className = 'library-meta';
     meta.textContent = `${packName(game.packId)} · ${formatLibraryMeta(game)}`;
     main.append(name, meta);
+    if (noteMatch) {
+      const hit = document.createElement('div');
+      hit.className = 'library-hit';
+      const countHint = noteMatch.count > 1 ? `（共 ${noteMatch.count} 处匹配）` : '';
+      hit.textContent = `${noteLocationLabel(noteMatch)}：${noteMatch.snippet}${countHint}`;
+      hit.title = noteMatch.comment;
+      main.append(hit);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'library-actions';
@@ -709,13 +854,7 @@ function renderLibrary() {
     openBtn.type = 'button';
     openBtn.className = 'btn btn-small library-open';
     openBtn.textContent = '打开';
-    openBtn.addEventListener('click', () => {
-      try {
-        loadModelFromSgf(game.sgf, game.name, game.id);
-      } catch (err) {
-        setLibraryStatus(`打开失败：${err.message}`, true);
-      }
-    });
+    openBtn.addEventListener('click', () => openLibraryGame(game, noteMatch));
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'btn btn-small library-edit';
@@ -732,6 +871,7 @@ function renderLibrary() {
     row.append(main, actions);
     els.libraryList.append(row);
   }
+  return summary;
 }
 
 async function refreshLibrary() {
@@ -740,10 +880,12 @@ async function refreshLibrary() {
     libraryGames = games;
     libraryPacks = packs;
     defaultPackId = defId && packs.some((pack) => pack.id === defId) ? defId : null;
-    renderLibrary();
-    setLibraryStatus(libraryGames.length > 0
-      ? `共 ${libraryGames.length} 份棋谱${libraryPacks.length > 0 ? ` · ${libraryPacks.length} 个棋谱包` : ''}`
-      : '棋谱库为空，可保存当前棋谱或导入 SGF');
+    const activeIds = new Set(games.map((game) => game.id));
+    for (const id of libraryNoteCache.keys()) {
+      if (!activeIds.has(id)) libraryNoteCache.delete(id);
+    }
+    const summary = renderLibrary();
+    applyLibraryViewStatus(summary);
     renderCommentLinks();
   } catch (err) {
     renderLibrary();
@@ -1119,9 +1261,14 @@ async function runImportFiles(items, unreadable, packId) {
   try {
     const { added, failed } = await importSgfTexts(items, { packId });
     const allFailed = [...unreadable, ...failed];
-    if (libraryFilterPackId && libraryFilterPackId !== packId) libraryFilterPackId = '';
+    if (added.length > 0) {
+      librarySearchQuery = '';
+      els.librarySearch.value = '';
+      if (libraryFilterPackId && libraryFilterPackId !== packId) libraryFilterPackId = '';
+    }
     await refreshLibrary();
     const parts = [`已导入 ${added.length} 份棋谱到「${packName(packId)}」`];
+    if (added.length > 0) parts.push('可在目录中选择打开');
     if (allFailed.length > 0) parts.push(`${allFailed.length} 个文件失败（${allFailed[0].name}：${allFailed[0].error}）`);
     setLibraryStatus(parts.join('，'), added.length === 0 && allFailed.length > 0);
   } catch (err) {
@@ -1156,7 +1303,7 @@ async function handleLibraryFiles() {
       mode: 'create',
       title: '设置默认保存地址',
       confirmText: '创建并导入',
-      hint: '首次导入前请先创建棋谱包作为默认地址，导入的棋谱将保存到该棋谱包。',
+      hint: '首次导入前请先创建棋谱包作为默认地址，导入的棋谱将保存到该棋谱包，可在目录中选择打开。',
       nameValue: '我的棋谱',
       hideDescription: true,
       afterCreate: async (pack) => {
@@ -1996,19 +2143,6 @@ async function handleSearchRun() {
   }
 }
 
-els.fileInput.addEventListener('change', async () => {
-  const file = els.fileInput.files && els.fileInput.files[0];
-  if (!file) return;
-  try {
-    const text = await file.text();
-    handleImport(text, file.name);
-  } catch (err) {
-    setStatus(`导入失败：${err.message}`, true);
-  } finally {
-    els.fileInput.value = '';
-  }
-});
-
 els.exportBtn.addEventListener('click', handleExport);
 els.newBtn.addEventListener('click', handleNew);
 els.passBtn.addEventListener('click', handlePass);
@@ -2058,7 +2192,17 @@ els.libraryPackInput.addEventListener('change', handleLibraryPackFile);
 els.libraryDefaultPack.addEventListener('change', handleDefaultPackChange);
 els.libraryFilter.addEventListener('change', () => {
   libraryFilterPackId = els.libraryFilter.value;
-  renderLibrary();
+  applyLibraryViewStatus(renderLibrary());
+});
+els.librarySearch.addEventListener('input', () => {
+  librarySearchQuery = els.librarySearch.value;
+  applyLibraryViewStatus(renderLibrary());
+});
+els.librarySearchClear.addEventListener('click', () => {
+  els.librarySearch.value = '';
+  librarySearchQuery = '';
+  applyLibraryViewStatus(renderLibrary());
+  els.librarySearch.focus();
 });
 els.saveForm.addEventListener('submit', handleSaveSubmit);
 els.saveCancelBtn.addEventListener('click', closeSaveDialog);
@@ -2131,8 +2275,10 @@ els.navFirst.addEventListener('click', () => navigate(() => {
   model.first();
   return true;
 }));
+els.navPrev10.addEventListener('click', () => navigate(() => stepBy(-1, 10)));
 els.navPrev.addEventListener('click', () => navigate(() => model.back()));
 els.navNext.addEventListener('click', () => navigate(() => model.forward()));
+els.navNext10.addEventListener('click', () => navigate(() => stepBy(1, 10)));
 els.navLast.addEventListener('click', () => navigate(() => {
   if (model.current.children.length === 0) return null;
   return model.last();
@@ -2150,10 +2296,10 @@ window.addEventListener('keydown', (event) => {
   if (setupMode) return;
   if (event.key === 'ArrowLeft') {
     event.preventDefault();
-    navigate(() => model.back());
+    navigate(() => (event.shiftKey ? stepBy(-1, 10) : model.back()));
   } else if (event.key === 'ArrowRight') {
     event.preventDefault();
-    navigate(() => model.forward());
+    navigate(() => (event.shiftKey ? stepBy(1, 10) : model.forward()));
   } else if (event.key === 'Home') {
     event.preventDefault();
     navigate(() => {

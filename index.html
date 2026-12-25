@@ -32,22 +32,71 @@
           <option value="9">9 路</option>
         </select>
         <button id="new-btn" class="btn" type="button">新建</button>
-        <label class="btn btn-primary">
-          导入 SGF
-          <input id="file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" hidden>
-        </label>
         <button id="export-btn" class="btn" type="button">导出 SGF</button>
       </div>
     </header>
 
     <main class="workspace">
+      <aside class="side-panel library-sidebar" aria-label="棋谱目录与棋谱信息">
+        <section class="panel" id="library-panel">
+          <h2>棋谱导入与目录</h2>
+          <p id="library-status" class="status">本地棋谱库尚未加载</p>
+          <div class="panel-actions library-primary-actions">
+            <label class="btn btn-small btn-primary">
+              批量导入 SGF
+              <input id="library-file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" multiple hidden>
+            </label>
+            <button id="library-save-btn" class="btn btn-small" type="button">保存到棋谱库</button>
+          </div>
+          <div class="panel-actions library-secondary-actions">
+            <label class="btn btn-small">
+              打开棋谱包
+              <input id="library-pack-input" type="file" accept=".json,.smilego-pack.json,application/json" hidden>
+            </label>
+            <button id="library-new-pack-btn" class="btn btn-small" type="button">新建棋谱包</button>
+          </div>
+          <p class="library-hint">可一次选择多个 SGF 文件批量导入；导入后不会切换当前棋盘，请在下方目录中搜索并点击“打开”。</p>
+          <div class="library-default-row">
+            <label class="field-label" for="library-default-pack">默认地址</label>
+            <select id="library-default-pack" class="select select-small" disabled>
+              <option value="">首次保存时设置</option>
+            </select>
+          </div>
+          <div id="library-pack-section" class="library-pack-section" hidden>
+            <div class="library-pack-head">
+              <span class="field-label">棋谱包</span>
+              <select id="library-filter" class="select select-small" aria-label="筛选棋谱包">
+                <option value="">全部棋谱</option>
+              </select>
+            </div>
+            <ul id="library-pack-list" class="pack-list"></ul>
+          </div>
+          <div class="library-directory">
+            <label class="field-label" for="library-search">棋谱目录</label>
+            <div class="library-search-row">
+              <input id="library-search" class="text-input library-search-input" type="search" placeholder="搜索棋谱名称或备注文字…" autocomplete="off">
+              <button id="library-search-clear" class="btn btn-small" type="button" hidden>清空</button>
+            </div>
+          </div>
+          <ul id="library-list" class="library-list"></ul>
+        </section>
+
+        <section class="panel" id="info-panel">
+          <h2>棋谱信息</h2>
+          <p id="status" class="status">尚未导入棋谱</p>
+          <dl id="game-info" class="info-list"></dl>
+        </section>
+      </aside>
+
       <section class="board-area" aria-label="棋盘">
         <canvas id="board" class="board-canvas" aria-label="围棋棋盘，点击交叉点落子"></canvas>
         <div class="board-controls">
-          <div class="control-group" role="group" aria-label="打谱导航">
+          <div class="control-group nav-steps" role="group" aria-label="打谱导航">
             <button id="nav-first" class="btn btn-icon" type="button" title="回到开始 (Home)" aria-label="回到开始">⏮</button>
+            <button id="nav-prev-10" class="btn btn-icon" type="button" title="后退 10 手 (Shift+←)" aria-label="后退 10 手">«10</button>
             <button id="nav-prev" class="btn btn-icon" type="button" title="上一手 (←)" aria-label="上一手">◀</button>
             <button id="nav-next" class="btn btn-icon" type="button" title="下一手 (→)" aria-label="下一手">▶</button>
+            <button id="nav-next-10" class="btn btn-icon" type="button" title="前进 10 手 (Shift+→)" aria-label="前进 10 手">10»</button>
             <button id="nav-last" class="btn btn-icon" type="button" title="跳到末尾 (End)" aria-label="跳到末尾">⏭</button>
           </div>
           <div class="control-group" role="group" aria-label="记谱操作">
@@ -91,7 +140,7 @@
         </p>
       </section>
 
-      <aside class="side-panel" aria-label="棋谱与节点信息">
+      <aside class="side-panel" aria-label="节点、分析与搜索">
         <section class="panel" id="node-panel">
           <h2>当前节点</h2>
           <dl class="info-list">
@@ -198,45 +247,6 @@
               </table>
             </div>
           </div>
-        </section>
-
-        <section class="panel" id="info-panel">
-          <h2>棋谱信息</h2>
-          <p id="status" class="status">尚未导入棋谱</p>
-          <dl id="game-info" class="info-list"></dl>
-        </section>
-
-        <section class="panel" id="library-panel">
-          <h2>棋谱库</h2>
-          <p id="library-status" class="status">本地棋谱库尚未加载</p>
-          <div class="library-default-row">
-            <label class="field-label" for="library-default-pack">默认地址</label>
-            <select id="library-default-pack" class="select select-small" disabled>
-              <option value="">首次保存时设置</option>
-            </select>
-          </div>
-          <div class="panel-actions">
-            <button id="library-save-btn" class="btn btn-small" type="button">保存到棋谱库</button>
-            <label class="btn btn-small">
-              导入 SGF 到棋谱库
-              <input id="library-file-input" type="file" accept=".sgf,application/x-go-sgf,text/plain" multiple hidden>
-            </label>
-            <button id="library-new-pack-btn" class="btn btn-small" type="button">新建棋谱包</button>
-            <label class="btn btn-small">
-              打开棋谱包
-              <input id="library-pack-input" type="file" accept=".json,.smilego-pack.json,application/json" hidden>
-            </label>
-          </div>
-          <div id="library-pack-section" class="library-pack-section" hidden>
-            <div class="library-pack-head">
-              <span class="field-label">棋谱包</span>
-              <select id="library-filter" class="select select-small" aria-label="筛选棋谱包">
-                <option value="">全部棋谱</option>
-              </select>
-            </div>
-            <ul id="library-pack-list" class="pack-list"></ul>
-          </div>
-          <ul id="library-list" class="library-list"></ul>
         </section>
 
         <section class="panel" id="search-panel">
